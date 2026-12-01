@@ -11,5 +11,11 @@
   },
   "vars": {
     "CONFIG_UPLOAD_TTL": "10800"
-  }
+  },  
+"kv_namespaces": [
+    {
+      "binding": "SUB_WEB_KV",
+      "id": "77cb8b5113df4e9d8fb73815a67e4438"
+    }
+  ]
 }
