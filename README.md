@@ -149,6 +149,13 @@ docker run -d \
   subweb-local:latest
 ```
 
+### Docker Compose（不含短链接与上传服务）
+
+```bash
+# 默认端口 58080，可通过 SUBWEB_PORT=58080 覆盖
+docker compose up -d
+```
+
 ### Docker Compose（含短链接服务）
 
 ```bash

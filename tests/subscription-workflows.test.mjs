@@ -337,6 +337,8 @@ test('empty shortUrlApi and configUploadApi hide UI and reject direct service ca
   const vm = createPage()
   assert.equal(vm.hasShortUrlApi, false)
   assert.equal(vm.hasConfigUploadApi, false)
+  assert.deepEqual(vm.buttonStyle, { width: '140px' })
+  assert.deepEqual(vm.largeButtonStyle, { width: '290px' })
   await assert.rejects(ShortUrlService.generateShortUrl({ post: async () => assert.fail('must not post') }, importedUrl, ''))
   await assert.rejects(ConfigUploadService.uploadConfig({ post: async () => assert.fail('must not post') }, 'cfg', async () => true, ''))
 })

@@ -148,7 +148,7 @@
               <!-- 操作按钮组 -->
               <el-form-item class="actions-row" label-width="0px" style="margin-top: 40px">
                 <el-button
-                  :style="buttonStyle"
+                  :style="hasShortUrlApi ? buttonStyle : largeButtonStyle"
                   type="danger"
                   @click="makeUrlClick"
                   :disabled="!canGenerateUrl">
@@ -176,7 +176,7 @@
                   上传配置
                 </el-button>
                 <el-button
-                  :style="buttonStyle"
+                  :style="hasConfigUploadApi ? buttonStyle : largeButtonStyle"
                   type="primary"
                   @click="clashInstall"
                   :icon="Connection"
@@ -357,7 +357,11 @@ export default {
 
     // 按钮统一样式
     buttonStyle() {
-      return { width: '140px' };
+      return { width: CONSTANTS.BUTTON_WIDTH };
+    },
+
+    largeButtonStyle() {
+      return { width: CONSTANTS.LARGE_BUTTON_WIDTH };
     },
 
     canGenerateShortUrl() {

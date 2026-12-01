@@ -1,0 +1,7 @@
+services:
+  subweb:
+    build: .
+    container_name: subweb
+    restart: always
+    ports:
+      - "${SUBWEB_PORT:-58080}:80"
