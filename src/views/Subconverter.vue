@@ -391,6 +391,7 @@ export default {
   },
   mounted() {
     this.form.clientType = CONSTANTS.DEFAULT_CLIENT_TYPE;
+    this.form.remoteConfig = CONSTANTS.DEFAULT_REMOTE_CONFIG;
     this.getBackendVersion();
     this.detectWorkerCapabilities();
 

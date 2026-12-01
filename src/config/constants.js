@@ -14,6 +14,7 @@ export const CONSTANTS = {
   CONFIG_UPLOAD_API: import.meta.env.VITE_CONFIG_UPLOAD_API,
   BOT_LINK: import.meta.env.VITE_BOT_LINK,
   DEFAULT_CLIENT_TYPE: 'clash',
+  DEFAULT_REMOTE_CONFIG: 'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/config/ACL4SSR_Online.ini',
   BUTTON_WIDTH: '140px',
   LARGE_BUTTON_WIDTH: '290px'
 }
