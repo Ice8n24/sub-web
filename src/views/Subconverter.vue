@@ -137,7 +137,7 @@
                   </template>
                 </el-input>
               </el-form-item>
-              <el-form-item label="订阅短链:">
+              <el-form-item v-if="hasShortUrlApi" label="订阅短链:">
                 <el-input class="copy-content" disabled :model-value="curtomShortSubUrl">
                   <template #append>
                     <el-button :icon="DocumentCopy" @click="copyToClipboard(curtomShortSubUrl)">复制</el-button>
@@ -155,6 +155,7 @@
                   生成订阅链接
                 </el-button>
                 <el-button
+                  v-if="hasShortUrlApi"
                   :style="buttonStyle"
                   type="danger"
                   @click="makeShortUrlClick"
@@ -166,6 +167,7 @@
 
               <el-form-item class="actions-row" label-width="0px">
                 <el-button
+                  v-if="hasConfigUploadApi"
                   :style="buttonStyle"
                   type="primary"
                   @click="dialogUploadConfigVisible = true"
@@ -201,6 +203,7 @@
 
     <!-- 配置上传对话框 -->
     <ConfigUploadDialog
+      v-if="hasConfigUploadApi"
       v-model:visible="dialogUploadConfigVisible"
       :upload-config="uploadConfig"
       :result-url="uploadResultUrl"
@@ -251,6 +254,7 @@ import { formatErrorMessage } from '@/utils/formatters'
 
 // 导入服务
 import { BackendService } from '@/services/backendService';
+import { CapabilityService } from '@/services/capabilityService';
 import { ShortUrlService } from '@/services/shortUrlService';
 import { ConfigUploadService } from '@/services/configUploadService';
 
@@ -279,6 +283,9 @@ export default {
 
       // 状态
       backendVersion: "",
+      shortUrlApi: (CONSTANTS.SHORT_URL_API || '').trim(),
+      configUploadApi: (CONSTANTS.CONFIG_UPLOAD_API || '').trim(),
+      configUploadTtl: 0,
       generatedLinks: useGeneratedLinks(),
       uploading: false,
       parsing: false,
@@ -332,7 +339,15 @@ export default {
     },
 
     canGenerateShortUrl() {
-      return this.customSubUrl.length > 0 && !this.loading;
+      return this.hasShortUrlApi && this.customSubUrl.length > 0 && !this.loading;
+    },
+
+    hasShortUrlApi() {
+      return Boolean(this.shortUrlApi);
+    },
+
+    hasConfigUploadApi() {
+      return Boolean(this.configUploadApi);
     },
 
     canGenerateUrl() {
@@ -377,6 +392,7 @@ export default {
   mounted() {
     this.form.clientType = CONSTANTS.DEFAULT_CLIENT_TYPE;
     this.getBackendVersion();
+    this.detectWorkerCapabilities();
 
     // 延迟加载隐私提示，避免阻塞页面初始化
     this.notifyTimer = setTimeout(() => {
@@ -432,13 +448,17 @@ export default {
     },
 
     async makeShortUrlClick() {
+      if (!this.hasShortUrlApi) {
+        this.$message.warning('当前未启用短链接服务')
+        return false
+      }
       if (this.customSubUrl === '') {
         this.$message.warning('请先生成订阅链接，再获取对应短链接')
         return false
       }
       try {
         const shortUrl = await this.generatedLinks.shorten(
-          url => ShortUrlService.generateShortUrl(this.$axios, url)
+          url => ShortUrlService.generateShortUrl(this.$axios, url, this.shortUrlApi)
         )
         if (shortUrl) await this.copyToClipboard(shortUrl, '短链接已复制到剪贴板')
       } catch (error) {
@@ -446,18 +466,49 @@ export default {
       }
     },
 
+    async detectWorkerCapabilities() {
+      if (this.hasShortUrlApi && this.hasConfigUploadApi) return
+      const caps = await CapabilityService.detect()
+      if (!caps) return
+      if (!this.shortUrlApi && caps.shortUrl) {
+        this.shortUrlApi = '/short'
+      }
+      if (!this.configUploadApi && caps.configUpload) {
+        this.configUploadApi = '/upload'
+        this.configUploadTtl = Number(caps.configUploadTtl) || 0
+      }
+    },
+
+    formatUploadSuccessMessage() {
+      if (this.configUploadTtl > 0) {
+        const hours = Math.round(this.configUploadTtl / 3600)
+        const ttlLabel = hours >= 1 ? `${hours} 小时` : `${Math.max(1, Math.round(this.configUploadTtl / 60))} 分钟`
+        return `远程配置上传成功，配置链接已复制到剪贴板，有效期 ${ttlLabel}`
+      }
+      return '远程配置上传成功，配置链接已复制到剪贴板'
+    },
+
     async confirmUploadConfig() {
       if (this.uploading) return
+      if (!this.hasConfigUploadApi) {
+        this.$message.warning('当前未启用上传配置服务')
+        return false
+      }
       if (this.uploadConfig.trim() === '') {
         this.$message.warning('远程配置不能为空')
         return false
       }
       this.uploading = true
       try {
-        const result = await ConfigUploadService.uploadConfig(this.$axios, this.uploadConfig, copyText)
+        const result = await ConfigUploadService.uploadConfig(
+          this.$axios,
+          this.uploadConfig,
+          copyText,
+          this.configUploadApi
+        )
         this.form.remoteConfig = result.url
         if (result.copied) {
-          this.$message.success('远程配置上传成功，配置链接已复制到剪贴板，有效期三个月望知悉')
+          this.$message.success(this.formatUploadSuccessMessage())
           this.dialogUploadConfigVisible = false
           this.uploadConfig = ''
           this.uploadResultUrl = ''

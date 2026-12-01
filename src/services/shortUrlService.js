@@ -8,14 +8,20 @@ export class ShortUrlService {
    * 生成短链接
    * @param {Object} $axios - Axios实例
    * @param {string} longUrl - 长链接
+   * @param {string} [apiUrl] - 短链接接口地址，默认读取环境变量
    * @returns {Promise<string>} 短链接
    */
-  static async generateShortUrl($axios, longUrl) {
+  static async generateShortUrl($axios, longUrl, apiUrl = CONSTANTS.SHORT_URL_API) {
+    const endpoint = typeof apiUrl === 'string' ? apiUrl.trim() : '';
+    if (!endpoint) {
+      throw new Error('未配置短链接服务地址');
+    }
+
     // 构建请求数据
     const formData = new FormData();
     formData.append("longUrl", btoa(longUrl));
 
-    const response = await $axios.post(CONSTANTS.SHORT_URL_API, formData, {
+    const response = await $axios.post(endpoint, formData, {
       headers: {
         "Content-Type": "application/form-data; charset=utf-8"
       }

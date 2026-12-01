@@ -72,14 +72,80 @@ yarn deploy
 ```jsonc
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "sub-web",                            // Worker 服务名称，可在 Cloudflare 控制台展示
-  "compatibility_date": "2026-09-14",          // 兼容性日期，启用最新的边缘运行时特性
+  "name": "sub-web",
+  "compatibility_date": "2026-09-14",
+  "main": "worker/index.js",
   "assets": {
-    "directory": "./dist",                      // 指定 Vite 构建产物目录
-    "not_found_handling": "single-page-application" // 启用 SPA 路由自动回退至 index.html
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/short", "/s/*", "/upload", "/c/*"]
+  },
+  "vars": {
+    "CONFIG_UPLOAD_TTL": "10800"
   }
 }
 ```
+
+- 静态页面资源由 `ASSETS` 边缘 CDN 直接分发，**不消耗 Worker 调用配额**。
+- 仅 `/api/*`、`/short`、`/s/*`、`/upload`、`/c/*` 会路由至 `worker/index.js` 处理。
+- 未硬编码 KV ID，因此无论是本地 `yarn deploy` 还是 Cloudflare 网页端 Git 自动部署都可以直接通过。
+
+---
+
+## 🔗 内置短链接与上传配置暂存（Worker + KV）
+
+项目内置了轻量级短链接与远程配置暂存服务（位于 [worker/index.js](../worker/index.js)），与前端网页运行在**同一个 Worker** 中，同域无跨域问题：
+
+- **短链接服务**：`POST /short` 生成、`GET /s/:code` 302 跳转（兼容 MyUrls 协议，**默认永久有效**，不设置过期时间）。
+- **上传配置暂存**：`POST /upload` 上传、`GET /c/:id` 获取原文（**默认 3 小时 / `10800` 秒后由 KV 自动删除**）。
+- **自动检测机制**：
+  - 默认 `.env` 中 `VITE_MYURLS_API` 和 `VITE_CONFIG_UPLOAD_API` 均为空。
+  - 前端加载时会自动请求 `GET /api/capabilities`：仅当检测到已部署 Worker 且后台已绑定 KV 命名空间 `SUB_WEB_KV` 时，才自动显示「订阅短链」「生成短链接」和「上传配置」功能；若未绑定 KV 或以纯静态方式部署，这些入口会自动隐藏。
+
+### 方式一：Cloudflare 网页部署（Dashboard 管理，推荐）
+
+1. 在 Cloudflare Dashboard 中通过 Git 连接本仓库完成 Workers 部署（构建命令 `yarn build`，部署命令 `npx wrangler deploy`）。
+2. 创建 KV 命名空间：进入 **Storage & Databases -> KV**，创建一个命名空间（例如 `sub-web-kv`）。
+3. 在 Worker 后台绑定 KV：进入 **Compute (Workers & Pages) -> sub-web -> Settings -> Bindings -> Add -> KV Namespace**：
+   - **Variable name**：填写 `SUB_WEB_KV`（必须为该名称）
+   - **KV namespace**：选择刚创建的 `sub-web-kv`
+4. 保存后刷新页面，前端会自动检测到 Worker + KV 已就绪并显示短链与上传配置按钮。
+5. **后台管理与变量调整**：
+   - 在 **Storage & Databases -> KV -> sub-web-kv** 中可直接查看、搜索或手动删除 `short:*`（短链）和 `config:*`（暂存配置）键值。
+   - 在 **Settings -> Variables and Secrets** 中可按需调整运行时变量：
+     - `CONFIG_UPLOAD_TTL`：上传配置过期秒数（默认 `10800`，即 3 小时，KV 最小值为 `60`）。
+     - `SHORT_URL_TTL`：短链接过期秒数（默认不设置，即永久有效；如需定时清理可填正整数秒数）。
+
+### 方式二：Wrangler CLI 部署
+
+1. 创建 KV 命名空间（若尚未创建）：
+   ```bash
+   npx wrangler kv namespace create SUB_WEB_KV
+   ```
+2. 执行构建与部署：
+   ```bash
+   yarn deploy
+   ```
+3. 部署后可在 Cloudflare Dashboard 中将 `SUB_WEB_KV` 绑定到 `sub-web`，或在本地 `wrangler.jsonc` 中添加 `kv_namespaces` 后重新执行 `yarn deploy`：
+   ```jsonc
+   "kv_namespaces": [
+     { "binding": "SUB_WEB_KV", "id": "你的_KV_NAMESPACE_ID" }
+   ]
+   ```
+
+---
+
+## 🔧 切换为自建 / 第三方短链或上传服务
+
+如果需要使用外部的 MyUrls 短链服务或第三方配置上传接口（例如自建 `careywong/myurls`）：
+
+1. 在 `.env`（或 Cloudflare 网页部署的 **Build -> Environment variables**）中设置：
+   ```env
+   VITE_MYURLS_API="https://your-myurls.example/short"
+   VITE_CONFIG_UPLOAD_API="https://your-upload.example/upload"
+   ```
+2. 重新构建部署（`yarn deploy`）后，前端将优先使用你指定的外部地址；若将某一项留空 `""` 且未绑定 `SUB_WEB_KV`，对应功能不会在界面显示。
 
 ---
 

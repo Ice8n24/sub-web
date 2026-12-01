@@ -11,7 +11,9 @@ const { useGeneratedLinks } = await server.ssrLoadModule('/src/composables/useGe
 const { ConfigUploadService } = await server.ssrLoadModule('/src/services/configUploadService.js')
 const { ShortUrlService } = await server.ssrLoadModule('/src/services/shortUrlService.js')
 const { BackendService } = await server.ssrLoadModule('/src/services/backendService.js')
+const { CapabilityService } = await server.ssrLoadModule('/src/services/capabilityService.js')
 const { formatVersion } = await server.ssrLoadModule('/src/utils/formatters.js')
+const { default: workerHandler } = await server.ssrLoadModule('/worker/index.js')
 const { makeUrl, parseUrl } = useSubscription('https://default.example/sub?')
 
 
@@ -208,6 +210,7 @@ test('duplicate shorten action does not dispatch another request', async () => {
 
 test('page imports the new long link after regeneration', async () => {
   const vm = createPage()
+  vm.shortUrlApi = 'https://short.example/short'
   vm.$axios = { post: async () => ({ data: { Code: 1, ShortUrl: 'https://short.example/A' } }) }
   vm.makeUrlClick()
   await vm.makeShortUrlClick()
@@ -238,7 +241,7 @@ for (const mode of ['success', 'false', 'throw']) {
       copiedUrl = url
       if (mode === 'throw') throw new Error('clipboard denied')
       return mode === 'success'
-    })
+    }, 'https://config.example/upload')
     assert.deepEqual(result, { url: 'https://config.example/result', copied: mode === 'success' })
     assert.equal(copiedUrl, result.url)
   })
@@ -247,13 +250,14 @@ for (const mode of ['success', 'false', 'throw']) {
 test('rejected or malformed uploads never attempt copying', async () => {
   for (const data of [{ code: 1, msg: 'rejected' }, { code: 0, data: {} }, null]) {
     let copied = false
-    await assert.rejects(ConfigUploadService.uploadConfig({ post: async () => ({ data }) }, 'config', async () => { copied = true }))
+    await assert.rejects(ConfigUploadService.uploadConfig({ post: async () => ({ data }) }, 'config', async () => { copied = true }, 'https://config.example/upload'))
     assert.equal(copied, false)
   }
 })
 
 test('page blocks duplicate uploads and retains manual-copy recovery on success', async () => {
   const vm = createPage()
+  vm.configUploadApi = 'https://config.example/upload'
   const request = deferred()
   let calls = 0
   vm.$axios = { post: () => { calls++; return request.promise } }
@@ -276,6 +280,7 @@ test('page blocks duplicate uploads and retains manual-copy recovery on success'
 
 test('failed upload retains existing remote config and allows retry', async () => {
   const vm = createPage()
+  vm.configUploadApi = 'https://config.example/upload'
   vm.form.remoteConfig = 'https://config.example/original'
   vm.$axios = { post: async () => { throw new Error('upload rejected') } }
   await vm.handleConfigUpload('configuration')
@@ -325,5 +330,85 @@ test('BackendService.getBackendVersion handles HTML responses and network errors
   const successAxios = { get: async () => ({ data: 'subconverter v0.9.0 backend\n' }) }
   assert.equal(await BackendService.getBackendVersion(successAxios, 'https://backend.example/sub?'), 'v0.9.0')
   assert.equal(await BackendService.getBackendVersion(successAxios, ''), '')
+})
+
+test('empty shortUrlApi and configUploadApi hide UI and reject direct service calls', async () => {
+  const vm = createPage()
+  assert.equal(vm.hasShortUrlApi, false)
+  assert.equal(vm.hasConfigUploadApi, false)
+  await assert.rejects(ShortUrlService.generateShortUrl({ post: async () => assert.fail('must not post') }, importedUrl, ''))
+  await assert.rejects(ConfigUploadService.uploadConfig({ post: async () => assert.fail('must not post') }, 'cfg', async () => true, ''))
+})
+
+test('CapabilityService.detect recognizes Worker KV capabilities and ignores SPA HTML fallback', async () => {
+  const workerCaps = await CapabilityService.detect(async () => ({
+    ok: true,
+    headers: new Headers({ 'content-type': 'application/json' }),
+    json: async () => ({ worker: true, kvBound: true, shortUrl: true, configUpload: true, configUploadTtl: 10800 })
+  }))
+  assert.equal(workerCaps.shortUrl, true)
+  assert.equal(workerCaps.configUploadTtl, 10800)
+
+  const htmlFallback = await CapabilityService.detect(async () => ({
+    ok: true,
+    headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+    json: async () => assert.fail('must not parse HTML as JSON')
+  }))
+  assert.equal(htmlFallback, null)
+
+  assert.equal(await CapabilityService.detect(async () => { throw new Error('offline') }), null)
+})
+
+test('worker handles capabilities, permanent short URLs, and 3-hour temporary config uploads', async () => {
+  const store = new Map()
+  const kv = {
+    async get(key) {
+      return store.has(key) ? store.get(key).value : null
+    },
+    async put(key, value, options) {
+      store.set(key, { value, options })
+    }
+  }
+  const envWithKv = { SUB_WEB_KV: kv, ASSETS: { fetch: async () => new Response('asset') } }
+  const envWithoutKv = { ASSETS: { fetch: async () => new Response('asset') } }
+
+  const capsWithoutKv = await (await workerHandler.fetch(new Request('https://sub.example/api/capabilities'), envWithoutKv)).json()
+  assert.equal(capsWithoutKv.worker, true)
+  assert.equal(capsWithoutKv.kvBound, false)
+  assert.equal(capsWithoutKv.shortUrl, false)
+
+  const capsWithKv = await (await workerHandler.fetch(new Request('https://sub.example/api/capabilities'), envWithKv)).json()
+  assert.equal(capsWithKv.kvBound, true)
+  assert.equal(capsWithKv.shortUrl, true)
+  assert.equal(capsWithKv.configUpload, true)
+  assert.equal(capsWithKv.configUploadTtl, 10800)
+
+  const form = new FormData()
+  form.append('longUrl', btoa(importedUrl))
+  const shortRes = await workerHandler.fetch(new Request('https://sub.example/short', { method: 'POST', body: form }), envWithKv)
+  const shortJson = await shortRes.json()
+  assert.equal(shortJson.Code, 1)
+  assert.match(shortJson.ShortUrl, /^https:\/\/sub\.example\/s\/[A-Za-z0-9]{8}$/)
+  const shortKey = 'short:' + shortJson.ShortUrl.split('/s/')[1]
+  assert.equal(store.get(shortKey).options, undefined)
+
+  const redirectRes = await workerHandler.fetch(new Request(shortJson.ShortUrl), envWithKv)
+  assert.equal(redirectRes.status, 302)
+  assert.equal(redirectRes.headers.get('Location'), importedUrl)
+
+  const uploadRes = await workerHandler.fetch(new Request('https://sub.example/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content: '[custom]\nruleset=DIRECT' })
+  }), envWithKv)
+  const uploadJson = await uploadRes.json()
+  assert.equal(uploadJson.code, 0)
+  assert.equal(uploadJson.data.ttl, 10800)
+  const configKey = 'config:' + uploadJson.data.url.split('/c/')[1]
+  assert.deepEqual(store.get(configKey).options, { expirationTtl: 10800 })
+
+  const configRes = await workerHandler.fetch(new Request(uploadJson.data.url), envWithKv)
+  assert.equal(configRes.status, 200)
+  assert.equal(await configRes.text(), '[custom]\nruleset=DIRECT')
 })
 
