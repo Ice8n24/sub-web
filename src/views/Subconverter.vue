@@ -187,12 +187,20 @@
 
               <el-form-item class="actions-row" label-width="0px">
                 <el-button
-                  :style="{ width: '290px' }"
+                  :style="buttonStyle"
                   type="primary"
                   @click="dialogLoadConfigVisible = true"
                   :icon="CopyDocument"
                   :loading="loading">
                   从 URL 解析
+                </el-button>
+                <el-button
+                  :style="buttonStyle"
+                  type="primary"
+                  @click="dialogParseConfigVisible = true"
+                  :icon="DocumentCopy"
+                  :loading="loading">
+                  从配置解析
                 </el-button>
               </el-form-item>
             </el-form>
@@ -219,6 +227,15 @@
       :loading="parsing"
       @cancel="handleLoadCancel"
       @confirm="handleUrlParse"
+    />
+
+    <!-- 配置解析对话框 -->
+    <ConfigParseDialog
+      v-model:visible="dialogParseConfigVisible"
+      :config-content="parseConfigText"
+      :loading="parsing"
+      @cancel="handleParseConfigCancel"
+      @confirm="handleConfigParse"
     />
   </div>
 </template>
@@ -251,6 +268,7 @@ import { useGeneratedLinks } from '@/composables/useGeneratedLinks'
 import { getLocalStorageItem } from '@/utils/storage';
 import { copyText } from '@/utils/clipboard';
 import { formatErrorMessage } from '@/utils/formatters'
+import { parseClashConfigToLinks } from '@/utils/clashParser'
 
 // 导入服务
 import { BackendService } from '@/services/backendService';
@@ -260,12 +278,14 @@ import { ConfigUploadService } from '@/services/configUploadService';
 
 // 导入组件
 import ConfigUploadDialog from '@/components/ConfigUploadDialog.vue';
+import ConfigParseDialog from '@/components/ConfigParseDialog.vue';
 import UrlParseDialog from '@/components/UrlParseDialog.vue';
 
 export default {
   name: 'Subconverter',
   components: {
     ConfigUploadDialog,
+    ConfigParseDialog,
     UrlParseDialog,
     MagicStick,
     Plus
@@ -292,6 +312,8 @@ export default {
       dialogUploadConfigVisible: false,
       loadConfig: "",
       dialogLoadConfigVisible: false,
+      parseConfigText: "",
+      dialogParseConfigVisible: false,
       uploadConfig: "",
       uploadResultUrl: "",
       subDocAdvanced: CONSTANTS.DOC_ADVANCED,
@@ -571,6 +593,43 @@ export default {
       } finally {
         this.parsing = false
       }
+    },
+
+    handleParseConfigCancel() {
+      if (this.parsing) return
+      this.parseConfigText = ''
+      this.dialogParseConfigVisible = false
+    },
+
+    handleConfigParse(configContent) {
+      if (this.parsing) return
+      this.parseConfigText = configContent
+      return this.confirmParseConfig()
+    },
+
+    confirmParseConfig() {
+      const result = parseClashConfigToLinks(this.parseConfigText)
+      if (!result.success) {
+        this.$message.error(result.message)
+        return false
+      }
+      this.form.sourceSubUrl = result.links
+        .map(link => {
+          try {
+            return decodeURIComponent(link)
+          } catch {
+            return link
+          }
+        })
+        .join('\n')
+      this.dialogParseConfigVisible = false
+      this.parseConfigText = ''
+      if (result.skippedCount > 0) {
+        this.$message.warning(`已解析 ${result.links.length} 条订阅链接（跳过 ${result.skippedCount} 个不支持的节点）`)
+      } else {
+        this.$message.success(`成功从配置中解析出 ${result.links.length} 条订阅链接`)
+      }
+      return true
     },
 
     backendSearch(queryString, cb) {

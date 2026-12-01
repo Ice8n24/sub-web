@@ -13,6 +13,7 @@ const { ShortUrlService } = await server.ssrLoadModule('/src/services/shortUrlSe
 const { BackendService } = await server.ssrLoadModule('/src/services/backendService.js')
 const { CapabilityService } = await server.ssrLoadModule('/src/services/capabilityService.js')
 const { formatVersion } = await server.ssrLoadModule('/src/utils/formatters.js')
+const { parseClashConfigToLinks } = await server.ssrLoadModule('/src/utils/clashParser.js')
 const { default: workerHandler } = await server.ssrLoadModule('/worker/index.js')
 const { makeUrl, parseUrl } = useSubscription('https://default.example/sub?')
 
@@ -410,5 +411,96 @@ test('worker handles capabilities, permanent short URLs, and 3-hour temporary co
   const configRes = await workerHandler.fetch(new Request(uploadJson.data.url), envWithKv)
   assert.equal(configRes.status, 200)
   assert.equal(await configRes.text(), '[custom]\nruleset=DIRECT')
+})
+
+test('parseClashConfigToLinks extracts VLESS xhttp and Hysteria2 proxies and backfills form', () => {
+  const sampleClashYaml = `
+mixed-port: 7890
+allow-lan: false
+bind-address: '*'
+proxies:
+- name: AWS-东京-CFDL-1
+  type: vless
+  server: 172.64.229.140
+  port: 443
+  uuid: a0996601-f8e2-4994-ae51-d0d1b9e7b4e9
+  udp: true
+  tls: true
+  servername: example.com
+  client-fingerprint: chrome
+  alpn:
+  - h2
+  - http/1.1
+  network: xhttp
+  xhttp-opts:
+    path: /2cd2a6a65b13
+    host: example.com
+    mode: packet-up
+    reuse-settings:
+      max-concurrency: 16-32
+    download-settings:
+      server: 3.173.208.10
+      port: 443
+      tls: true
+      servername: dl.example.com
+      path: /2cd2a6a65b13
+      host: dl.example.com
+- name: AWS-东京-Hy2
+  type: hysteria2
+  server: 1.2.3.4
+  port: 443
+  ports: 20000-50000
+  hop-interval: "20-40"
+  password: krgqM5ilIv8Ok8f6kEE9Nk8i
+  obfs: salamander
+  obfs-password: AKYMQROm5jSUDdttQthHOf
+  sni: www.bing.com
+  skip-cert-verify: true
+  alpn:
+  - h3
+proxy-groups:
+- name: 节点列表
+  type: select
+  proxies:
+  - AWS-东京-CFDL-1
+  - AWS-东京-Hy2
+`
+  const result = parseClashConfigToLinks(sampleClashYaml)
+  assert.equal(result.success, true)
+  assert.equal(result.links.length, 2)
+
+  const vlessUrl = new URL(result.links[0])
+  assert.equal(vlessUrl.protocol, 'vless:')
+  assert.equal(vlessUrl.username, 'a0996601-f8e2-4994-ae51-d0d1b9e7b4e9')
+  assert.equal(vlessUrl.hostname, '172.64.229.140')
+  assert.equal(vlessUrl.port, '443')
+  assert.equal(vlessUrl.searchParams.get('type'), 'xhttp')
+  assert.equal(vlessUrl.searchParams.get('mode'), 'packet-up')
+  assert.equal(vlessUrl.searchParams.get('path'), '/2cd2a6a65b13')
+  assert.equal(vlessUrl.searchParams.get('alpn'), 'h2,http/1.1')
+  assert.equal(vlessUrl.searchParams.get('extra'), null)
+
+  const hy2Url = new URL(result.links[1])
+  assert.equal(hy2Url.protocol, 'hysteria2:')
+  assert.equal(hy2Url.searchParams.get('ports'), '20000-50000')
+  assert.equal(hy2Url.searchParams.get('obfs'), 'salamander')
+  assert.equal(hy2Url.searchParams.get('insecure'), '1')
+  assert.equal(hy2Url.searchParams.get('alpn'), 'h3')
+
+  const vm = createPage()
+  vm.dialogParseConfigVisible = true
+  assert.equal(vm.handleConfigParse(sampleClashYaml), true)
+  assert.equal(vm.dialogParseConfigVisible, false)
+  assert.equal(
+    vm.form.sourceSubUrl,
+    result.links.map(link => decodeURIComponent(link)).join('\n')
+  )
+  assert.match(vm.form.sourceSubUrl, /#AWS-东京-CFDL-1/)
+  assert.match(vm.form.sourceSubUrl, /path=\/2cd2a6a65b13/)
+
+  vm.dialogParseConfigVisible = true
+  assert.equal(vm.handleConfigParse('mixed-port: 7890'), false)
+  assert.equal(vm.dialogParseConfigVisible, true)
+  assert.match(vm.form.sourceSubUrl, /#AWS-东京-CFDL-1/)
 })
 
